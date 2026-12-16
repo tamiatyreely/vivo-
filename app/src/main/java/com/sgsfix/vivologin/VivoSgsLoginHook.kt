@@ -19,75 +19,51 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * LSPosed 模块入口：
- * 将 vivo 游戏中心 (com.vivo.game) 与三国杀移动版 vivo 渠道服 (com.bf.sgs.hdexp.vivo)
- * 伪装为 iQOO 15 (VIVO / V2505A)，并隐藏小米 MIUI/澎湃特征属性，同时将运行日志回传至模块内方便导出。
+ * 仅对三国杀移动版 vivo 渠道服 (com.bf.sgs.hdexp.vivo) 进行轻量机型伪装 (iQOO 15 / V2505A)，
+ * 不伪造 OriginOS / ro.vivo.* 属性，并对 vivo 账号与支付 SDK 放行真实系统环境，
+ * 避免触发 vivo 游戏中心账号损坏提示及收银台礼券/支付风控。
  */
 class VivoSgsLoginHook : IXposedHookLoadPackage {
 
     companion object {
         private const val TAG = "[VivoSgsFix]"
         private const val MODULE_PACKAGE = "com.sgsfix.vivologin"
+        private const val TARGET_GAME_PACKAGE = "com.bf.sgs.hdexp.vivo"
 
-        private val TARGET_PACKAGES = setOf(
-            "com.vivo.game",
-            "com.bf.sgs.hdexp.vivo"
-        )
-
-        // [templates.IQOO15]
+        // iQOO 15 机型标识（用于高帧率识别）
         private const val SPOOF_MANUFACTURER = "VIVO"
         private const val SPOOF_BRAND = "VIVO"
         private const val SPOOF_MODEL = "V2505A"
         private const val SPOOF_DEVICE = "V2505A"
         private const val SPOOF_PRODUCT = "V2505A"
-        private const val SPOOF_FINGERPRINT =
-            "VIVO/V2505A/V2505A:15/AP3A.240905.015.A2/compiler01011200:user/release-keys"
 
-        private val SPOOF_SYSTEM_PROPS = mapOf(
+        private val GAME_SPOOF_PROPS = mapOf(
             "ro.product.manufacturer" to SPOOF_MANUFACTURER,
-            "ro.product.system.manufacturer" to SPOOF_MANUFACTURER,
-            "ro.product.vendor.manufacturer" to SPOOF_MANUFACTURER,
-            "ro.product.odm.manufacturer" to SPOOF_MANUFACTURER,
             "ro.product.brand" to SPOOF_BRAND,
-            "ro.product.system.brand" to SPOOF_BRAND,
-            "ro.product.vendor.brand" to SPOOF_BRAND,
-            "ro.product.odm.brand" to SPOOF_BRAND,
             "ro.product.model" to SPOOF_MODEL,
-            "ro.product.system.model" to SPOOF_MODEL,
-            "ro.product.vendor.model" to SPOOF_MODEL,
-            "ro.product.odm.model" to SPOOF_MODEL,
             "ro.product.device" to SPOOF_DEVICE,
-            "ro.product.system.device" to SPOOF_DEVICE,
-            "ro.product.vendor.device" to SPOOF_DEVICE,
             "ro.product.name" to SPOOF_PRODUCT,
-            "ro.build.product" to SPOOF_PRODUCT,
-            "ro.build.fingerprint" to SPOOF_FINGERPRINT,
-            "ro.vivo.os.name" to "Funtouch",
-            "ro.vivo.os.version" to "15.0",
-            "ro.vivo.os.build.display.id" to "OriginOS 5",
-            "ro.vivo.product.model" to SPOOF_MODEL,
-            "ro.vivo.product.version" to "PD2505_A_15.0.10.2.W10.V000L1",
-            "ro.vivo.rom.version" to "rom_15.0"
+            "ro.build.product" to SPOOF_PRODUCT
         )
     }
 
     @Volatile
     private var appContext: Context? = null
     private val pendingLogs = CopyOnWriteArrayList<String>()
-    private val loggedPropKeys = HashSet<String>()
+    private val loggedKeys = HashSet<String>()
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
-        if (lpparam.packageName !in TARGET_PACKAGES) return
+        if (lpparam.packageName != TARGET_GAME_PACKAGE) return
 
         hookApplicationContext(lpparam.packageName)
         emitLog(
             lpparam.packageName,
-            "注入成功 process=${lpparam.processName} -> 伪装为 iQOO 15 ($SPOOF_MANUFACTURER / $SPOOF_MODEL)"
+            "注入成功 process=${lpparam.processName} -> 轻量伪装 V2505A（vivo SDK 走原生非vivo通道）"
         )
 
-        hookBuildFields(lpparam.packageName)
-        hookSystemProperties(lpparam.classLoader, lpparam.packageName)
+        hookBuildModelOnly(lpparam.packageName)
+        hookSystemPropertiesIsolated(lpparam.classLoader, lpparam.packageName)
         hookLoginIntentDiagnostics(lpparam.packageName)
-        hookPackageQueryDiagnostics(lpparam.classLoader, lpparam.packageName)
     }
 
     private fun hookApplicationContext(pkgName: String) {
@@ -111,55 +87,45 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
         }
     }
 
-    private fun hookBuildFields(pkgName: String) {
+    /**
+     * 仅伪装 MODEL / DEVICE / PRODUCT 为 V2505A，保留真实 MANUFACTURER / BRAND / FINGERPRINT，
+     * 防止 vivo Union SDK 误切到 OriginOS 系统账号/原生支付分支导致礼券失效。
+     */
+    private fun hookBuildModelOnly(pkgName: String) {
         runCatching {
-            XposedHelpers.setStaticObjectField(Build::class.java, "MANUFACTURER", SPOOF_MANUFACTURER)
-            XposedHelpers.setStaticObjectField(Build::class.java, "BRAND", SPOOF_BRAND)
             XposedHelpers.setStaticObjectField(Build::class.java, "MODEL", SPOOF_MODEL)
             XposedHelpers.setStaticObjectField(Build::class.java, "DEVICE", SPOOF_DEVICE)
             XposedHelpers.setStaticObjectField(Build::class.java, "PRODUCT", SPOOF_PRODUCT)
-            XposedHelpers.setStaticObjectField(Build::class.java, "FINGERPRINT", SPOOF_FINGERPRINT)
             emitLog(
                 pkgName,
-                "Build 伪装完成: MANUFACTURER=${Build.MANUFACTURER}, BRAND=${Build.BRAND}, MODEL=${Build.MODEL}, DEVICE=${Build.DEVICE}, PRODUCT=${Build.PRODUCT}"
+                "Build 轻量伪装完成: BRAND=${Build.BRAND}, MANUFACTURER=${Build.MANUFACTURER}, MODEL=${Build.MODEL}, DEVICE=${Build.DEVICE}"
             )
         }.onFailure {
             emitLog(pkgName, "Hook Build 字段失败: ${it.message}")
         }
     }
 
-    private fun hookSystemProperties(classLoader: ClassLoader, pkgName: String) {
+    /**
+     * 按调用栈隔离 SystemProperties.get：
+     * - vivo SDK (com.vivo / com.bbk / com.iqoo) 查询时原样放行，不触发 OriginOS 分支和风控；
+     * - 游戏本体查询机型属性时返回 iQOO 15 (VIVO / V2505A)。
+     */
+    private fun hookSystemPropertiesIsolated(classLoader: ClassLoader, pkgName: String) {
         val sysPropClass = XposedHelpers.findClassIfExists("android.os.SystemProperties", classLoader)
             ?: return
 
         val propHook = object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val key = param.args.firstOrNull() as? String ?: return
-                val defaultVal = if (param.args.size >= 2) param.args[1] as? String ?: "" else ""
+                val spoofed = GAME_SPOOF_PROPS[key] ?: return
 
-                // 1. 伪装 iQOO 15 / vivo 系统属性
-                val spoofed = SPOOF_SYSTEM_PROPS[key]
-                if (spoofed != null) {
-                    param.result = spoofed
-                    logPropOnce(pkgName, "SystemProperties[$key] -> $spoofed")
+                if (isVivoSdkCaller()) {
+                    logOnce(pkgName, "放行 vivo SDK 属性查询[$key]（使用真实设备值）")
                     return
                 }
 
-                // 2. 隐藏小米 MIUI / 澎湃 OS 属性
-                if (key.startsWith("ro.miui.") ||
-                    key.startsWith("ro.mi.") ||
-                    key.startsWith("ro.xiaomi.") ||
-                    key.startsWith("persist.sys.miui")
-                ) {
-                    param.result = defaultVal
-                    logPropOnce(pkgName, "隐藏小米属性[$key] -> \"$defaultVal\"")
-                    return
-                }
-
-                // 3. 记录其他未覆盖的 vivo / bbk 属性读取，便于后续排错
-                if (key.contains("vivo", ignoreCase = true) || key.contains("bbk", ignoreCase = true)) {
-                    logPropOnce(pkgName, "未覆盖的 vivo 属性查询[$key] (default=$defaultVal)")
-                }
+                param.result = spoofed
+                logOnce(pkgName, "游戏侧伪装 SystemProperties[$key] -> $spoofed")
             }
         }
 
@@ -175,6 +141,20 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
         }.onFailure {
             emitLog(pkgName, "Hook SystemProperties 失败: ${it.message}")
         }
+    }
+
+    private fun isVivoSdkCaller(): Boolean {
+        val stack = Throwable().stackTrace
+        for (frame in stack) {
+            val cls = frame.className
+            if (cls.startsWith("com.vivo.") ||
+                cls.startsWith("com.bbk.") ||
+                cls.startsWith("com.iqoo.")
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun hookLoginIntentDiagnostics(pkgName: String) {
@@ -205,41 +185,10 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
         }
     }
 
-    private fun hookPackageQueryDiagnostics(classLoader: ClassLoader, pkgName: String) {
-        val apmClass = XposedHelpers.findClassIfExists(
-            "android.app.ApplicationPackageManager",
-            classLoader
-        ) ?: return
-
-        runCatching {
-            XposedHelpers.findAndHookMethod(
-                apmClass,
-                "getPackageInfo",
-                String::class.java,
-                Int::class.javaPrimitiveType,
-                object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        val queriedPkg = param.args[0] as? String ?: return
-                        if (queriedPkg.contains("vivo", ignoreCase = true) ||
-                            queriedPkg.contains("bbk", ignoreCase = true)
-                        ) {
-                            val result = if (param.throwable != null) {
-                                "未找到(${param.throwable.javaClass.simpleName})"
-                            } else {
-                                "已安装"
-                            }
-                            logPropOnce(pkgName, "包检测 getPackageInfo($queriedPkg) -> $result")
-                        }
-                    }
-                }
-            )
-        }
-    }
-
-    private fun logPropOnce(pkgName: String, detail: String) {
+    private fun logOnce(pkgName: String, detail: String) {
         val cacheKey = "$pkgName:$detail"
-        synchronized(loggedPropKeys) {
-            if (!loggedPropKeys.add(cacheKey)) return
+        synchronized(loggedKeys) {
+            if (!loggedKeys.add(cacheKey)) return
         }
         emitLog(pkgName, detail)
     }
