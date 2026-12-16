@@ -14,6 +14,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.text.SimpleDateFormat
@@ -43,6 +44,8 @@ class MainActivity : Activity() {
     }
 
     private fun buildContentView(): LinearLayout {
+        val prefs = getSharedPreferences(LogProvider.PREFS_CONFIG, Context.MODE_PRIVATE)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(14), dp(14), dp(14))
@@ -53,11 +56,10 @@ class MainActivity : Activity() {
         }
 
         val infoCard = TextView(this).apply {
-            text = "伪装机型：iQOO 15（VIVO / V2505A）\n" +
-                "生效作用域：com.vivo.game、com.bf.sgs.hdexp.vivo\n" +
-                "说明：在 LSPosed 中勾选上述两个作用域后重启游戏，此处将自动收集模块日志。"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            text = "伪装机型：iQOO 15（V2505A）\n" +
+                "建议作用域：仅勾选三国杀移动版（com.bf.sgs.hdexp.vivo），勿勾选 vivo 游戏中心。"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
             setBackgroundColor(Color.parseColor("#EEF3FA"))
             setTextColor(Color.parseColor("#1D2A3A"))
         }
@@ -66,7 +68,51 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10) }
+            ).apply { bottomMargin = dp(8) }
+        )
+
+        val switchPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setBackgroundColor(Color.parseColor("#F7F8FA"))
+        }
+
+        switchPanel.addView(
+            makeSwitch(
+                label = "伪装品牌为 VIVO（恢复快捷登录）",
+                checked = prefs.getBoolean(LogProvider.KEY_SPOOF_BRAND_VIVO, true)
+            ) { isChecked ->
+                prefs.edit().putBoolean(LogProvider.KEY_SPOOF_BRAND_VIVO, isChecked).apply()
+                toastRestartTip()
+            }
+        )
+
+        switchPanel.addView(
+            makeSwitch(
+                label = "隐藏小米 MIUI/澎湃属性（防多次弹窗）",
+                checked = prefs.getBoolean(LogProvider.KEY_HIDE_MIUI_PROPS, true)
+            ) { isChecked ->
+                prefs.edit().putBoolean(LogProvider.KEY_HIDE_MIUI_PROPS, isChecked).apply()
+                toastRestartTip()
+            }
+        )
+
+        switchPanel.addView(
+            makeSwitch(
+                label = "伪造 OriginOS 属性（易致礼券不可用，默认关）",
+                checked = prefs.getBoolean(LogProvider.KEY_SPOOF_ORIGIN_OS, false)
+            ) { isChecked ->
+                prefs.edit().putBoolean(LogProvider.KEY_SPOOF_ORIGIN_OS, isChecked).apply()
+                toastRestartTip()
+            }
+        )
+
+        root.addView(
+            switchPanel,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
         )
 
         val btnRow = LinearLayout(this).apply {
@@ -96,7 +142,7 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) }
+            ).apply { bottomMargin = dp(6) }
         )
 
         logCountView = TextView(this).apply {
@@ -142,6 +188,24 @@ class MainActivity : Activity() {
         return root
     }
 
+    private fun makeSwitch(
+        label: String,
+        checked: Boolean,
+        onChanged: (Boolean) -> Unit
+    ): Switch {
+        return Switch(this).apply {
+            text = label
+            isChecked = checked
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(0, dp(4), 0, dp(4))
+            setOnCheckedChangeListener { _, isChecked -> onChanged(isChecked) }
+        }
+    }
+
+    private fun toastRestartTip() {
+        Toast.makeText(this, "已保存，请强行停止三国杀后重新打开", Toast.LENGTH_SHORT).show()
+    }
+
     private fun makeButton(label: String, onClick: () -> Unit): Button {
         return Button(this).apply {
             text = label
@@ -155,7 +219,7 @@ class MainActivity : Activity() {
         val content = LogStore.readAll(this)
         if (content.isBlank()) {
             logCountView.text = "当前日志：0 条"
-            logTextView.text = "暂无日志。\n请确认已在 LSPosed 中勾选以下作用域并重启目标应用：\n- com.vivo.game (vivo游戏中心)\n- com.bf.sgs.hdexp.vivo (三国杀移动版)"
+            logTextView.text = "暂无日志。\n请确认已在 LSPosed 中勾选三国杀移动版（com.bf.sgs.hdexp.vivo）并重启游戏。"
         } else {
             val lineCount = content.lines().count { it.isNotBlank() }
             logCountView.text = "当前日志：$lineCount 条"
