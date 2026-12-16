@@ -7,11 +7,6 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 
-/**
- * 跨进程桥接 Provider：
- * 1. 接收目标进程日志并写入模块私有目录
- * 2. 向目标进程实时下发模块界面中的开关配置
- */
 class LogProvider : ContentProvider() {
 
     companion object {
@@ -25,6 +20,7 @@ class LogProvider : ContentProvider() {
         const val KEY_SPOOF_BRAND_VIVO = "spoof_brand_vivo"
         const val KEY_HIDE_MIUI_PROPS = "hide_miui_props"
         const val KEY_SPOOF_ORIGIN_OS = "spoof_origin_os"
+        const val KEY_SPOOF_SDK_PLUGIN = "spoof_sdk_plugin"
     }
 
     override fun onCreate(): Boolean = true
@@ -45,6 +41,7 @@ class LogProvider : ContentProvider() {
                     putBoolean(KEY_SPOOF_BRAND_VIVO, prefs.getBoolean(KEY_SPOOF_BRAND_VIVO, true))
                     putBoolean(KEY_HIDE_MIUI_PROPS, prefs.getBoolean(KEY_HIDE_MIUI_PROPS, true))
                     putBoolean(KEY_SPOOF_ORIGIN_OS, prefs.getBoolean(KEY_SPOOF_ORIGIN_OS, false))
+                    putBoolean(KEY_SPOOF_SDK_PLUGIN, prefs.getBoolean(KEY_SPOOF_SDK_PLUGIN, true))
                 }
             }
 
