@@ -152,7 +152,7 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
                     key.startsWith("persist.sys.miui")
                 ) {
                     param.result = defaultVal
-                    logPropOnce(pkgName, "隐藏小米属性[$key] -> "$defaultVal"")
+                    logPropOnce(pkgName, "隐藏小米属性[$key] -> \"$defaultVal\"")
                     return
                 }
 
