@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.webkit.WebSettings
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
@@ -19,15 +20,19 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * LSPosed 模块入口：
- * 默认配置：伪装品牌 VIVO + 机型 V2505A + 隐藏小米 MIUI 属性 + 关闭 OriginOS 属性伪造，
- * 支持在模块界面实时切换开关，无需重新编译。
+ * 同步伪装三国杀移动版 (com.bf.sgs.hdexp.vivo) 与 vivo 安全服务插件 (com.vivo.sdkplugin)
+ * 为一致的 iQOO 15 (VIVO / V2505A) 环境，消除游戏端与收银台设备不一致导致的礼券屏蔽，
+ * 并同步伪装 WebView UA 以尝试通过游戏大会员礼券的 vivo 设备校验。
  */
 class VivoSgsLoginHook : IXposedHookLoadPackage {
 
     companion object {
         private const val TAG = "[VivoSgsFix]"
         private const val MODULE_PACKAGE = "com.sgsfix.vivologin"
-        private const val TARGET_GAME_PACKAGE = "com.bf.sgs.hdexp.vivo"
+        private const val PKG_GAME = "com.bf.sgs.hdexp.vivo"
+        private const val PKG_SDK_PLUGIN = "com.vivo.sdkplugin"
+
+        private val TARGET_PACKAGES = setOf(PKG_GAME, PKG_SDK_PLUGIN)
 
         // [templates.IQOO15]
         private const val SPOOF_MANUFACTURER = "VIVO"
@@ -42,12 +47,18 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
             "ro.vivo.os.build.display.id" to "OriginOS 5",
             "ro.vivo.product.model" to SPOOF_MODEL,
             "ro.vivo.product.version" to "PD2505_A_15.0.10.2.W10.V000L1",
-            "ro.vivo.rom.version" to "rom_15.0"
+            "ro.vivo.rom.version" to "rom_15.0",
+            "ro.vivo.market.name" to "iQOO 15",
+            "ro.vivo.internet.name" to "iQOO 15",
+            "ro.vivo.product.overseas" to "no"
         )
     }
 
     private val origManufacturer = Build.MANUFACTURER
     private val origBrand = Build.BRAND
+    private val origModel = Build.MODEL
+    private val origDevice = Build.DEVICE
+    private val origProduct = Build.PRODUCT
 
     @Volatile
     private var appContext: Context? = null
@@ -61,16 +72,26 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
     @Volatile
     private var spoofOriginOs = false
 
+    @Volatile
+    private var spoofSdkPlugin = true
+
     private val pendingLogs = CopyOnWriteArrayList<String>()
     private val loggedKeys = HashSet<String>()
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
-        if (lpparam.packageName != TARGET_GAME_PACKAGE) return
+        if (lpparam.packageName !in TARGET_PACKAGES) return
 
-        hookApplicationContext(lpparam.packageName)
-        applyBuildFields(lpparam.packageName)
-        hookSystemProperties(lpparam.classLoader, lpparam.packageName)
-        hookLoginIntentDiagnostics(lpparam.packageName)
+        val pkgName = lpparam.packageName
+        hookApplicationContext(pkgName)
+        applyBuildFields(pkgName)
+        hookSystemProperties(lpparam.classLoader, pkgName)
+        hookWebViewUserAgent(pkgName)
+        hookLoginIntentDiagnostics(pkgName)
+        hookPackageQueryDiagnostics(lpparam.classLoader, pkgName)
+    }
+
+    private fun shouldSpoofCurrentPackage(pkgName: String): Boolean {
+        return pkgName == PKG_GAME || (pkgName == PKG_SDK_PLUGIN && spoofSdkPlugin)
     }
 
     private fun hookApplicationContext(pkgName: String) {
@@ -110,25 +131,32 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
             spoofBrandVivo = bundle.getBoolean(LogProvider.KEY_SPOOF_BRAND_VIVO, true)
             hideMiuiProps = bundle.getBoolean(LogProvider.KEY_HIDE_MIUI_PROPS, true)
             spoofOriginOs = bundle.getBoolean(LogProvider.KEY_SPOOF_ORIGIN_OS, false)
+            spoofSdkPlugin = bundle.getBoolean(LogProvider.KEY_SPOOF_SDK_PLUGIN, true)
         }
         emitLog(
             pkgName,
-            "配置加载完成: spoofBrandVivo=$spoofBrandVivo, hideMiuiProps=$hideMiuiProps, spoofOriginOs=$spoofOriginOs"
+            "配置加载: brandVivo=$spoofBrandVivo, hideMiui=$hideMiuiProps, sdkPlugin=$spoofSdkPlugin, originOs=$spoofOriginOs"
         )
     }
 
     private fun applyBuildFields(pkgName: String) {
+        val active = shouldSpoofCurrentPackage(pkgName)
         runCatching {
-            val targetManufacturer = if (spoofBrandVivo) SPOOF_MANUFACTURER else origManufacturer
-            val targetBrand = if (spoofBrandVivo) SPOOF_BRAND else origBrand
+            val targetManufacturer = if (active && spoofBrandVivo) SPOOF_MANUFACTURER else origManufacturer
+            val targetBrand = if (active && spoofBrandVivo) SPOOF_BRAND else origBrand
+            val targetModel = if (active) SPOOF_MODEL else origModel
+            val targetDevice = if (active) SPOOF_DEVICE else origDevice
+            val targetProduct = if (active) SPOOF_PRODUCT else origProduct
+
             XposedHelpers.setStaticObjectField(Build::class.java, "MANUFACTURER", targetManufacturer)
             XposedHelpers.setStaticObjectField(Build::class.java, "BRAND", targetBrand)
-            XposedHelpers.setStaticObjectField(Build::class.java, "MODEL", SPOOF_MODEL)
-            XposedHelpers.setStaticObjectField(Build::class.java, "DEVICE", SPOOF_DEVICE)
-            XposedHelpers.setStaticObjectField(Build::class.java, "PRODUCT", SPOOF_PRODUCT)
+            XposedHelpers.setStaticObjectField(Build::class.java, "MODEL", targetModel)
+            XposedHelpers.setStaticObjectField(Build::class.java, "DEVICE", targetDevice)
+            XposedHelpers.setStaticObjectField(Build::class.java, "PRODUCT", targetProduct)
+
             logOnce(
                 pkgName,
-                "Build 状态: BRAND=${Build.BRAND}, MANUFACTURER=${Build.MANUFACTURER}, MODEL=${Build.MODEL}, DEVICE=${Build.DEVICE}"
+                "Build 状态(active=$active): BRAND=${Build.BRAND}, MANUFACTURER=${Build.MANUFACTURER}, MODEL=${Build.MODEL}"
             )
         }.onFailure {
             emitLog(pkgName, "Hook Build 字段失败: ${it.message}")
@@ -141,10 +169,11 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
 
         val propHook = object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
+                if (!shouldSpoofCurrentPackage(pkgName)) return
+
                 val key = param.args.firstOrNull() as? String ?: return
                 val defaultVal = if (param.args.size >= 2) param.args[1] as? String ?: "" else ""
 
-                // 1. 机型 / 品牌属性
                 when (key) {
                     "ro.product.model", "ro.product.system.model", "ro.product.vendor.model", "ro.product.odm.model" -> {
                         param.result = SPOOF_MODEL
@@ -172,7 +201,6 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
                     }
                 }
 
-                // 2. 隐藏小米 MIUI / 澎湃 OS 属性
                 if (hideMiuiProps && (
                         key.startsWith("ro.miui.") ||
                             key.startsWith("ro.mi.") ||
@@ -185,7 +213,6 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
                     return
                 }
 
-                // 3. OriginOS 属性（默认关闭，仅在手动打开开关时注入）
                 if (spoofOriginOs) {
                     val originVal = ORIGIN_OS_PROPS[key]
                     if (originVal != null) {
@@ -193,6 +220,12 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
                         logOnce(pkgName, "OriginOS 属性[$key] -> $originVal")
                         return
                     }
+                }
+
+                if (pkgName == PKG_SDK_PLUGIN &&
+                    (key.contains("vivo", ignoreCase = true) || key.contains("bbk", ignoreCase = true))
+                ) {
+                    logOnce(pkgName, "安全插件查询属性[$key] (default=$defaultVal)")
                 }
             }
         }
@@ -208,6 +241,30 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
             )
         }.onFailure {
             emitLog(pkgName, "Hook SystemProperties 失败: ${it.message}")
+        }
+    }
+
+    private fun hookWebViewUserAgent(pkgName: String) {
+        runCatching {
+            XposedHelpers.findAndHookMethod(
+                WebSettings::class.java,
+                "getDefaultUserAgent",
+                Context::class.java,
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        if (!shouldSpoofCurrentPackage(pkgName)) return
+                        val ua = param.result as? String ?: return
+                        val replaced = ua
+                            .replace(origModel, SPOOF_MODEL, ignoreCase = true)
+                            .replace("Redmi", SPOOF_BRAND, ignoreCase = true)
+                            .replace("Xiaomi", SPOOF_MANUFACTURER, ignoreCase = true)
+                        if (replaced != ua) {
+                            param.result = replaced
+                            logOnce(pkgName, "WebView UA 已替换为 iQOO 15 ($SPOOF_MODEL)")
+                        }
+                    }
+                }
+            )
         }
     }
 
@@ -233,6 +290,38 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
                                 pkgName,
                                 "拉起 Intent: action=$action, targetPkg=$targetPkg, component=${intent.component}, uri=$uriSummary"
                             )
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    private fun hookPackageQueryDiagnostics(classLoader: ClassLoader, pkgName: String) {
+        if (pkgName != PKG_SDK_PLUGIN) return
+        val apmClass = XposedHelpers.findClassIfExists(
+            "android.app.ApplicationPackageManager",
+            classLoader
+        ) ?: return
+
+        runCatching {
+            XposedHelpers.findAndHookMethod(
+                apmClass,
+                "getPackageInfo",
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val queriedPkg = param.args[0] as? String ?: return
+                        if (queriedPkg.contains("vivo", ignoreCase = true) ||
+                            queriedPkg.contains("bbk", ignoreCase = true)
+                        ) {
+                            val status = if (param.throwable != null) {
+                                "未找到(${param.throwable.javaClass.simpleName})"
+                            } else {
+                                "已安装"
+                            }
+                            logOnce(pkgName, "插件包检测 getPackageInfo($queriedPkg) -> $status")
                         }
                     }
                 }
