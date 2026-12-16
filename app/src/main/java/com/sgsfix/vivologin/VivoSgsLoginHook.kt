@@ -19,9 +19,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * LSPosed 模块入口：
- * 仅对三国杀移动版 vivo 渠道服 (com.bf.sgs.hdexp.vivo) 进行轻量机型伪装 (iQOO 15 / V2505A)，
- * 不伪造 OriginOS / ro.vivo.* 属性，并对 vivo 账号与支付 SDK 放行真实系统环境，
- * 避免触发 vivo 游戏中心账号损坏提示及收银台礼券/支付风控。
+ * 默认配置：伪装品牌 VIVO + 机型 V2505A + 隐藏小米 MIUI 属性 + 关闭 OriginOS 属性伪造，
+ * 支持在模块界面实时切换开关，无需重新编译。
  */
 class VivoSgsLoginHook : IXposedHookLoadPackage {
 
@@ -30,25 +29,38 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
         private const val MODULE_PACKAGE = "com.sgsfix.vivologin"
         private const val TARGET_GAME_PACKAGE = "com.bf.sgs.hdexp.vivo"
 
-        // iQOO 15 机型标识（用于高帧率识别）
+        // [templates.IQOO15]
         private const val SPOOF_MANUFACTURER = "VIVO"
         private const val SPOOF_BRAND = "VIVO"
         private const val SPOOF_MODEL = "V2505A"
         private const val SPOOF_DEVICE = "V2505A"
         private const val SPOOF_PRODUCT = "V2505A"
 
-        private val GAME_SPOOF_PROPS = mapOf(
-            "ro.product.manufacturer" to SPOOF_MANUFACTURER,
-            "ro.product.brand" to SPOOF_BRAND,
-            "ro.product.model" to SPOOF_MODEL,
-            "ro.product.device" to SPOOF_DEVICE,
-            "ro.product.name" to SPOOF_PRODUCT,
-            "ro.build.product" to SPOOF_PRODUCT
+        private val ORIGIN_OS_PROPS = mapOf(
+            "ro.vivo.os.name" to "Funtouch",
+            "ro.vivo.os.version" to "15.0",
+            "ro.vivo.os.build.display.id" to "OriginOS 5",
+            "ro.vivo.product.model" to SPOOF_MODEL,
+            "ro.vivo.product.version" to "PD2505_A_15.0.10.2.W10.V000L1",
+            "ro.vivo.rom.version" to "rom_15.0"
         )
     }
 
+    private val origManufacturer = Build.MANUFACTURER
+    private val origBrand = Build.BRAND
+
     @Volatile
     private var appContext: Context? = null
+
+    @Volatile
+    private var spoofBrandVivo = true
+
+    @Volatile
+    private var hideMiuiProps = true
+
+    @Volatile
+    private var spoofOriginOs = false
+
     private val pendingLogs = CopyOnWriteArrayList<String>()
     private val loggedKeys = HashSet<String>()
 
@@ -56,13 +68,8 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
         if (lpparam.packageName != TARGET_GAME_PACKAGE) return
 
         hookApplicationContext(lpparam.packageName)
-        emitLog(
-            lpparam.packageName,
-            "注入成功 process=${lpparam.processName} -> 轻量伪装 V2505A（vivo SDK 走原生非vivo通道）"
-        )
-
-        hookBuildModelOnly(lpparam.packageName)
-        hookSystemPropertiesIsolated(lpparam.classLoader, lpparam.packageName)
+        applyBuildFields(lpparam.packageName)
+        hookSystemProperties(lpparam.classLoader, lpparam.packageName)
         hookLoginIntentDiagnostics(lpparam.packageName)
     }
 
@@ -77,6 +84,8 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
                         val ctx = param.args[0] as? Context ?: return
                         if (appContext == null) {
                             appContext = ctx.applicationContext ?: ctx
+                            loadConfigFromModule(appContext!!, pkgName)
+                            applyBuildFields(pkgName)
                             flushPendingLogs()
                         }
                     }
@@ -87,45 +96,104 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
         }
     }
 
-    /**
-     * 仅伪装 MODEL / DEVICE / PRODUCT 为 V2505A，保留真实 MANUFACTURER / BRAND / FINGERPRINT，
-     * 防止 vivo Union SDK 误切到 OriginOS 系统账号/原生支付分支导致礼券失效。
-     */
-    private fun hookBuildModelOnly(pkgName: String) {
+    private fun loadConfigFromModule(context: Context, pkgName: String) {
+        val bundle = runCatching {
+            context.contentResolver.call(
+                LogProvider.CONTENT_URI,
+                LogProvider.METHOD_GET_CONFIG,
+                null,
+                null
+            )
+        }.getOrNull()
+
+        if (bundle != null) {
+            spoofBrandVivo = bundle.getBoolean(LogProvider.KEY_SPOOF_BRAND_VIVO, true)
+            hideMiuiProps = bundle.getBoolean(LogProvider.KEY_HIDE_MIUI_PROPS, true)
+            spoofOriginOs = bundle.getBoolean(LogProvider.KEY_SPOOF_ORIGIN_OS, false)
+        }
+        emitLog(
+            pkgName,
+            "配置加载完成: spoofBrandVivo=$spoofBrandVivo, hideMiuiProps=$hideMiuiProps, spoofOriginOs=$spoofOriginOs"
+        )
+    }
+
+    private fun applyBuildFields(pkgName: String) {
         runCatching {
+            val targetManufacturer = if (spoofBrandVivo) SPOOF_MANUFACTURER else origManufacturer
+            val targetBrand = if (spoofBrandVivo) SPOOF_BRAND else origBrand
+            XposedHelpers.setStaticObjectField(Build::class.java, "MANUFACTURER", targetManufacturer)
+            XposedHelpers.setStaticObjectField(Build::class.java, "BRAND", targetBrand)
             XposedHelpers.setStaticObjectField(Build::class.java, "MODEL", SPOOF_MODEL)
             XposedHelpers.setStaticObjectField(Build::class.java, "DEVICE", SPOOF_DEVICE)
             XposedHelpers.setStaticObjectField(Build::class.java, "PRODUCT", SPOOF_PRODUCT)
-            emitLog(
+            logOnce(
                 pkgName,
-                "Build 轻量伪装完成: BRAND=${Build.BRAND}, MANUFACTURER=${Build.MANUFACTURER}, MODEL=${Build.MODEL}, DEVICE=${Build.DEVICE}"
+                "Build 状态: BRAND=${Build.BRAND}, MANUFACTURER=${Build.MANUFACTURER}, MODEL=${Build.MODEL}, DEVICE=${Build.DEVICE}"
             )
         }.onFailure {
             emitLog(pkgName, "Hook Build 字段失败: ${it.message}")
         }
     }
 
-    /**
-     * 按调用栈隔离 SystemProperties.get：
-     * - vivo SDK (com.vivo / com.bbk / com.iqoo) 查询时原样放行，不触发 OriginOS 分支和风控；
-     * - 游戏本体查询机型属性时返回 iQOO 15 (VIVO / V2505A)。
-     */
-    private fun hookSystemPropertiesIsolated(classLoader: ClassLoader, pkgName: String) {
+    private fun hookSystemProperties(classLoader: ClassLoader, pkgName: String) {
         val sysPropClass = XposedHelpers.findClassIfExists("android.os.SystemProperties", classLoader)
             ?: return
 
         val propHook = object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 val key = param.args.firstOrNull() as? String ?: return
-                val spoofed = GAME_SPOOF_PROPS[key] ?: return
+                val defaultVal = if (param.args.size >= 2) param.args[1] as? String ?: "" else ""
 
-                if (isVivoSdkCaller()) {
-                    logOnce(pkgName, "放行 vivo SDK 属性查询[$key]（使用真实设备值）")
+                // 1. 机型 / 品牌属性
+                when (key) {
+                    "ro.product.model", "ro.product.system.model", "ro.product.vendor.model", "ro.product.odm.model" -> {
+                        param.result = SPOOF_MODEL
+                        logOnce(pkgName, "SystemProperties[$key] -> $SPOOF_MODEL")
+                        return
+                    }
+                    "ro.product.device", "ro.product.system.device", "ro.product.vendor.device", "ro.product.name", "ro.build.product" -> {
+                        param.result = SPOOF_DEVICE
+                        logOnce(pkgName, "SystemProperties[$key] -> $SPOOF_DEVICE")
+                        return
+                    }
+                    "ro.product.manufacturer", "ro.product.system.manufacturer", "ro.product.vendor.manufacturer", "ro.product.odm.manufacturer" -> {
+                        if (spoofBrandVivo) {
+                            param.result = SPOOF_MANUFACTURER
+                            logOnce(pkgName, "SystemProperties[$key] -> $SPOOF_MANUFACTURER")
+                            return
+                        }
+                    }
+                    "ro.product.brand", "ro.product.system.brand", "ro.product.vendor.brand", "ro.product.odm.brand" -> {
+                        if (spoofBrandVivo) {
+                            param.result = SPOOF_BRAND
+                            logOnce(pkgName, "SystemProperties[$key] -> $SPOOF_BRAND")
+                            return
+                        }
+                    }
+                }
+
+                // 2. 隐藏小米 MIUI / 澎湃 OS 属性
+                if (hideMiuiProps && (
+                        key.startsWith("ro.miui.") ||
+                            key.startsWith("ro.mi.") ||
+                            key.startsWith("ro.xiaomi.") ||
+                            key.startsWith("persist.sys.miui")
+                        )
+                ) {
+                    param.result = defaultVal
+                    logOnce(pkgName, "隐藏小米属性[$key] -> [$defaultVal]")
                     return
                 }
 
-                param.result = spoofed
-                logOnce(pkgName, "游戏侧伪装 SystemProperties[$key] -> $spoofed")
+                // 3. OriginOS 属性（默认关闭，仅在手动打开开关时注入）
+                if (spoofOriginOs) {
+                    val originVal = ORIGIN_OS_PROPS[key]
+                    if (originVal != null) {
+                        param.result = originVal
+                        logOnce(pkgName, "OriginOS 属性[$key] -> $originVal")
+                        return
+                    }
+                }
             }
         }
 
@@ -141,20 +209,6 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
         }.onFailure {
             emitLog(pkgName, "Hook SystemProperties 失败: ${it.message}")
         }
-    }
-
-    private fun isVivoSdkCaller(): Boolean {
-        val stack = Throwable().stackTrace
-        for (frame in stack) {
-            val cls = frame.className
-            if (cls.startsWith("com.vivo.") ||
-                cls.startsWith("com.bbk.") ||
-                cls.startsWith("com.iqoo.")
-            ) {
-                return true
-            }
-        }
-        return false
     }
 
     private fun hookLoginIntentDiagnostics(pkgName: String) {
@@ -174,9 +228,10 @@ class VivoSgsLoginHook : IXposedHookLoadPackage {
                             targetPkg.contains("bbk", ignoreCase = true) ||
                             action.contains("vivo", ignoreCase = true)
                         ) {
+                            val uriSummary = intent.data?.let { "${it.scheme}://${it.host}${it.path}" } ?: "null"
                             emitLog(
                                 pkgName,
-                                "拉起 Intent: action=$action, targetPkg=$targetPkg, component=${intent.component}"
+                                "拉起 Intent: action=$action, targetPkg=$targetPkg, component=${intent.component}, uri=$uriSummary"
                             )
                         }
                     }
