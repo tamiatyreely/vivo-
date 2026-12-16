@@ -56,8 +56,8 @@ class MainActivity : Activity() {
         }
 
         val infoCard = TextView(this).apply {
-            text = "伪装机型：iQOO 15（V2505A）\n" +
-                "建议作用域：仅勾选三国杀移动版（com.bf.sgs.hdexp.vivo），勿勾选 vivo 游戏中心。"
+            text = "伪装机型：iQOO 15（VIVO / V2505A）\n" +
+                "LSPosed 作用域：勾选三国杀移动版 + vivo服务安全插件（勿勾选 vivo游戏中心）"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             setPadding(dp(10), dp(8), dp(10), dp(8))
             setBackgroundColor(Color.parseColor("#EEF3FA"))
@@ -79,7 +79,7 @@ class MainActivity : Activity() {
 
         switchPanel.addView(
             makeSwitch(
-                label = "伪装品牌为 VIVO（恢复快捷登录）",
+                label = "伪装品牌为 VIVO（iQOO 15）",
                 checked = prefs.getBoolean(LogProvider.KEY_SPOOF_BRAND_VIVO, true)
             ) { isChecked ->
                 prefs.edit().putBoolean(LogProvider.KEY_SPOOF_BRAND_VIVO, isChecked).apply()
@@ -89,7 +89,7 @@ class MainActivity : Activity() {
 
         switchPanel.addView(
             makeSwitch(
-                label = "隐藏小米 MIUI/澎湃属性（防多次弹窗）",
+                label = "隐藏小米 MIUI/澎湃属性（秒登）",
                 checked = prefs.getBoolean(LogProvider.KEY_HIDE_MIUI_PROPS, true)
             ) { isChecked ->
                 prefs.edit().putBoolean(LogProvider.KEY_HIDE_MIUI_PROPS, isChecked).apply()
@@ -99,7 +99,17 @@ class MainActivity : Activity() {
 
         switchPanel.addView(
             makeSwitch(
-                label = "伪造 OriginOS 属性（易致礼券不可用，默认关）",
+                label = "同步伪装 vivo 安全插件（统一收银台设备）",
+                checked = prefs.getBoolean(LogProvider.KEY_SPOOF_SDK_PLUGIN, true)
+            ) { isChecked ->
+                prefs.edit().putBoolean(LogProvider.KEY_SPOOF_SDK_PLUGIN, isChecked).apply()
+                toastRestartTip()
+            }
+        )
+
+        switchPanel.addView(
+            makeSwitch(
+                label = "伪造 OriginOS 属性（测试大会员时可尝试开启）",
                 checked = prefs.getBoolean(LogProvider.KEY_SPOOF_ORIGIN_OS, false)
             ) { isChecked ->
                 prefs.edit().putBoolean(LogProvider.KEY_SPOOF_ORIGIN_OS, isChecked).apply()
@@ -196,14 +206,14 @@ class MainActivity : Activity() {
         return Switch(this).apply {
             text = label
             isChecked = checked
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setPadding(0, dp(4), 0, dp(4))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, dp(3), 0, dp(3))
             setOnCheckedChangeListener { _, isChecked -> onChanged(isChecked) }
         }
     }
 
     private fun toastRestartTip() {
-        Toast.makeText(this, "已保存，请强行停止三国杀后重新打开", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "已保存，请强行停止三国杀和vivo服务安全插件后重试", Toast.LENGTH_SHORT).show()
     }
 
     private fun makeButton(label: String, onClick: () -> Unit): Button {
@@ -219,7 +229,7 @@ class MainActivity : Activity() {
         val content = LogStore.readAll(this)
         if (content.isBlank()) {
             logCountView.text = "当前日志：0 条"
-            logTextView.text = "暂无日志。\n请确认已在 LSPosed 中勾选三国杀移动版（com.bf.sgs.hdexp.vivo）并重启游戏。"
+            logTextView.text = "暂无日志。\n请在 LSPosed 中勾选三国杀移动版与 vivo服务安全插件后重启游戏。"
         } else {
             val lineCount = content.lines().count { it.isNotBlank() }
             logCountView.text = "当前日志：$lineCount 条"
