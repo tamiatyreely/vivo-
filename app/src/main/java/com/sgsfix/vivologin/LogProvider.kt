@@ -2,29 +2,54 @@ package com.sgsfix.vivologin
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 
 /**
- * 接收来自目标应用进程的日志写入请求，集中保存在模块私有目录供 MainActivity 展示与导出。
+ * 跨进程桥接 Provider：
+ * 1. 接收目标进程日志并写入模块私有目录
+ * 2. 向目标进程实时下发模块界面中的开关配置
  */
 class LogProvider : ContentProvider() {
 
     companion object {
         const val AUTHORITY = "com.sgsfix.vivologin.logprovider"
         val CONTENT_URI: Uri = Uri.parse("content://$AUTHORITY")
+
         const val METHOD_APPEND = "append"
+        const val METHOD_GET_CONFIG = "get_config"
+
+        const val PREFS_CONFIG = "vivo_sgs_config"
+        const val KEY_SPOOF_BRAND_VIVO = "spoof_brand_vivo"
+        const val KEY_HIDE_MIUI_PROPS = "hide_miui_props"
+        const val KEY_SPOOF_ORIGIN_OS = "spoof_origin_os"
     }
 
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val ctx = context ?: return null
-        if (method == METHOD_APPEND && !arg.isNullOrBlank()) {
-            LogStore.append(ctx, arg)
+        return when (method) {
+            METHOD_APPEND -> {
+                if (!arg.isNullOrBlank()) {
+                    LogStore.append(ctx, arg)
+                }
+                Bundle.EMPTY
+            }
+
+            METHOD_GET_CONFIG -> {
+                val prefs = ctx.getSharedPreferences(PREFS_CONFIG, Context.MODE_PRIVATE)
+                Bundle().apply {
+                    putBoolean(KEY_SPOOF_BRAND_VIVO, prefs.getBoolean(KEY_SPOOF_BRAND_VIVO, true))
+                    putBoolean(KEY_HIDE_MIUI_PROPS, prefs.getBoolean(KEY_HIDE_MIUI_PROPS, true))
+                    putBoolean(KEY_SPOOF_ORIGIN_OS, prefs.getBoolean(KEY_SPOOF_ORIGIN_OS, false))
+                }
+            }
+
+            else -> Bundle.EMPTY
         }
-        return Bundle.EMPTY
     }
 
     override fun query(
